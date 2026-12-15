@@ -9,28 +9,27 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-# ---- Settings: the only part you change for your own data ----------------
+# ---- Settings: the only part you change for your own data ------------------
 
 URL = "https://earthquake.usgs.gov/fdsnws/event/1/query"
-PARAMS = {"format": "geojson", "minmagnitude": 2.5, "limit": 500}
-RECORDS_KEY = "features"           # the key that holds the list of records (None if the reply is already a list)
+PARAMS = {"format": "geojson", "minmagnitude": 2.5, "limit": 500, "orderby": "time"}
+RECORDS_KEY = "features"          # the key that holds the list of records (None if the reply is already a list)
 
-RENAME = {                         # ugly column name -> short column name
-    "properties_mag": "magnitude",
+RENAME = {                        # ugly column name -> short column name
+    "properties_mag": "mag",
     "properties_place": "place",
     "properties_time": "time",
     "properties_magType": "mag_type",
     "properties_sig": "significance",
     "properties_tsunami": "tsunami",
 }
-KEEP = ["place", "region", "magnitude", "mag_type", "depth_km",
-        "latitude", "longitude", "time", "significance", "tsunami"]   # the columns you want
-MUST_HAVE = ["magnitude", "place"]   # drop any row that is empty in these columns
+KEEP = ["time", "place", "mag", "mag_type", "depth_km", "significance", "tsunami"]   # the columns you want
+MUST_HAVE = ["mag"]               # drop any row that is empty in these columns
 
 RAW_FILE = Path(__file__).parent / "DATA" / "raw.csv"
 
+# ---- The functions ------------------------------------------------------------
 
-# ---- The functions -------------------------------------------------------
 
 def get_data(url, params):
     """Ask the API for data. Returns the JSON reply, or None if something went wrong."""
@@ -53,15 +52,9 @@ def tidy_data(df):
     """Rename, keep and clean the columns."""
     df = df.rename(columns=RENAME)
 
-    # Extra cleaning for earthquakes:
-    # 1. the time is in milliseconds since 1970 -> turn it into a real date
-    df["time"] = pd.to_datetime(df["time"], unit="ms")
-    # 2. coordinates is a list [longitude, latitude, depth] -> split it into three columns
-    df["longitude"] = df["geometry_coordinates"].str[0]
-    df["latitude"] = df["geometry_coordinates"].str[1]
-    df["depth_km"] = df["geometry_coordinates"].str[2]
-    # 3. place looks like "10 km NNW of Ridgecrest, CA" -> keep the last part as a region to group by
-    df["region"] = df["place"].str.split(", ").str[-1]
+    # Earthquakes only: the coordinates arrive as a list [longitude, latitude, depth]
+    df["depth_km"] = df["geometry_coordinates"].apply(lambda coords: coords[2])
+    df["time"] = pd.to_datetime(df["time"], unit="ms").dt.strftime("%Y-%m-%d %H:%M:%S")
 
     df = df[KEEP]
     df = df.dropna(subset=MUST_HAVE)
@@ -70,7 +63,7 @@ def tidy_data(df):
 
 def save_data(df, path):
     """Save the table as a CSV file."""
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False)
     print(f"Saved {len(df)} rows to {path}")
 
